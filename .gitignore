@@ -6,3 +6,5 @@ build/
 raygun.egg-info/
 
 
+dist/
+*.bak
