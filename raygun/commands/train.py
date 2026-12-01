@@ -99,12 +99,17 @@ def main():
                                                                raygun=rmodel, 
                                                                esmmodel=esmmodel,
                                                                strict=False)
-    else: 
-        mod        = config.get("pretrained_version", "8.8")
-        loadfunc   = (pretrained.raygun_2_2mil_800M if mod=="2.2" else
-                     (pretrained.raygun_4_4mil_800M if mod=="4.4" else
-                      pretrained.raygun_8_8mil_800M))
-        rayltmodule= loadfunc(return_lightning_module=True)
+    else:
+        # `--mod` is the argparse destination; the choices are "2.2M"/"4.4M"/"8.8M"
+        mod        = config["mod"]
+        loadfuncs  = {"2.2M": pretrained.raygun_2_2mil_800M,
+                      "4.4M": pretrained.raygun_4_4mil_800M,
+                      "8.8M": pretrained.raygun_8_8mil_800M}
+        if mod not in loadfuncs:
+            raise ValueError(f"Unknown pretrained model {mod!r}; "
+                             f"expected one of {sorted(loadfuncs)}")
+        logger.info(f"Starting from the pretrained {mod} checkpoint.")
+        rayltmodule= loadfuncs[mod](return_lightning_module=True)
         
     logger.info(f"Using pre-trained checkpoint.")
 
