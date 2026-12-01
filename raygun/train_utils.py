@@ -84,8 +84,8 @@ def test_epoch(model, loader, epoch, config):
             
             blosum_curr, blosum_curr_ratio = config.get_blosum_score(result,
                                                                      tokens)
-            toprint["testing blosum curr ratio"] = blosum_curr
-            toprint["testing blosum curr score"] = blosum_curr_ratio
+            toprint["testing blosum curr score"] = blosum_curr
+            toprint["testing blosum curr ratio"] = blosum_curr_ratio
 
             losses.append(toprint)
     return losses

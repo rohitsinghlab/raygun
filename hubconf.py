@@ -13,6 +13,9 @@ def pretrained_uniref50_95000_750M(pretrained=True, progress=True):
     url = "https://zenodo.org/records/14031281/files/raygun-pretrained.sav?download=1"
     
     ## OLDER version "https://zenodo.org/records/13328458/files/raygun-pretrained.sav?download=1". The new link could be loaded into CPU
+    if not pretrained:
+        raise ValueError("pretrained=False is not supported: this entry point only "
+                         "serves the published 750M checkpoint.")
     if pretrained:
         checkpoint = torch.hub.load_state_dict_from_url(url, progress=progress,
                                                        map_location = torch.device("cpu"))
@@ -31,52 +34,51 @@ def pretrained_uniref50_95000_750M(pretrained=True, progress=True):
     return model, esmembtotokdecoder, hyparams
 
 
-def pretrained_uniref50_2_2mil_800M(pretrained=True, progress=True):
-    updatedrayurl = "https://zenodo.org/records/15447158/files/model-may-16.ckpt?download=1"
-    esmdecoderurl = "https://zenodo.org/records/15447367/files/esm-decoder.sav?download=1"
-    if pretrained:
-        model         = RaygunV2(numencoders = 12, 
-                              numdecoders  = 12)
-        hyparams      = {"numencoders" : 12, 
-                         "numdecoders" : 12,
-                         "dim"         : 1280,
-                         "dropout"     : 0.1,
-                         "reduction"   : 50, 
-                         "activation"  : "gelu"}
-        rayltmodule      = RaygunLightning(model)
-        checkpoint    = torch.hub.load_state_dict_from_url(updatedrayurl, progress=progress,
-                                                       map_location = torch.device("cpu"))
-        rayltmodule.load_state_dict(checkpoint["state_dict"])
-        esmdecoder    = DecoderBlock(dim = 1280, 
-                                     nhead = 20)
-        deccheckpoint = torch.hub.load_state_dict_from_url(esmdecoderurl, progress=progress,
-                                                       map_location = torch.device("cpu"))
-        
-        esmdecoder.load_state_dict(deccheckpoint["model_state"])
-        del deccheckpoint, checkpoint
+ESMDECODERURL = "https://zenodo.org/records/15447367/files/esm-decoder.sav?download=1"
+
+
+def _load_v2(rayurl, progress=True):
+    """
+    Shared loader for the v2 torch.hub entry points.
+
+    Delegates model construction to `raygun.pretrained.load_raymodel`, which
+    builds the ESM-2 650M model that `RaygunLightning` requires as its second
+    positional argument.
+    """
+    from raygun.pretrained import load_raymodel
+
+    hyparams      = {"numencoders" : 12,
+                     "numdecoders" : 12,
+                     "dim"         : 1280,
+                     "dropout"     : 0.1,
+                     "reduction"   : 50,
+                     "activation"  : "gelu"}
+    checkpoint    = torch.hub.load_state_dict_from_url(rayurl, progress=progress,
+                                                   map_location = torch.device("cpu"))
+    rayltmodule   = load_raymodel(checkpoint, fixed_batching=False,
+                                  num_encoders=hyparams["numencoders"],
+                                  num_decoders=hyparams["numdecoders"])
+    del checkpoint
+
+    esmdecoder    = DecoderBlock(dim = 1280,
+                                 nhead = 20)
+    deccheckpoint = torch.hub.load_state_dict_from_url(ESMDECODERURL, progress=progress,
+                                                   map_location = torch.device("cpu"))
+    esmdecoder.load_state_dict(deccheckpoint["model_state"])
+    del deccheckpoint
     return rayltmodule, esmdecoder, hyparams
 
+
+def pretrained_uniref50_2_2mil_800M(pretrained=True, progress=True):
+    if not pretrained:
+        raise ValueError("pretrained=False is not supported: this entry point only "
+                         "serves the published 2.2M checkpoint.")
+    return _load_v2("https://zenodo.org/records/15447158/files/model-may-16.ckpt?download=1",
+                    progress=progress)
+
 def pretrained_uniref50_4_4mil_800M(pretrained=True, progress=True):
-    updatedrayurl = "https://zenodo.org/records/15578824/files/may30-chkpoint-trained-on-4.4m.ckpt?download=1"
-    esmdecoderurl = "https://zenodo.org/records/15447367/files/esm-decoder.sav?download=1"
-    if pretrained:
-        model         = RaygunV2(numencoders = 12, 
-                              numdecoders  = 12)
-        hyparams      = {"numencoders" : 12, 
-                         "numdecoders" : 12,
-                         "dim"         : 1280,
-                         "dropout"     : 0.1,
-                         "reduction"   : 50, 
-                         "activation"  : "gelu"}
-        rayltmodule      = RaygunLightning(model)
-        checkpoint    = torch.hub.load_state_dict_from_url(updatedrayurl, progress=progress,
-                                                       map_location = torch.device("cpu"))
-        rayltmodule.load_state_dict(checkpoint["state_dict"])
-        esmdecoder    = DecoderBlock(dim = 1280, 
-                                     nhead = 20)
-        deccheckpoint = torch.hub.load_state_dict_from_url(esmdecoderurl, progress=progress,
-                                                       map_location = torch.device("cpu"))
-        
-        esmdecoder.load_state_dict(deccheckpoint["model_state"])
-        del deccheckpoint, checkpoint
-    return rayltmodule, esmdecoder, hyparams
+    if not pretrained:
+        raise ValueError("pretrained=False is not supported: this entry point only "
+                         "serves the published 4.4M checkpoint.")
+    return _load_v2("https://zenodo.org/records/15578824/files/may30-chkpoint-trained-on-4.4m.ckpt?download=1",
+                    progress=progress)

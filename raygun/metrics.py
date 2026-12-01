@@ -17,7 +17,10 @@ from Bio import pairwise2 as pw
 from Bio.Align import substitution_matrices
 
 def getplddt(pdbfile):
-    cmd = ["awk", "BEGIN{plddt=0;count=0} {plddt+=$11;count+=1;} END{print plddt / count;}", pdbfile]
+    # only ATOM records carry a B-factor/pLDDT in column 11; counting REMARK,
+    # TER and END lines (where $11 is empty, hence 0) diluted the average.
+    cmd = ["awk", "BEGIN{plddt=0;count=0} /^ATOM/{plddt+=$11;count+=1;} "
+                  "END{if (count == 0) {print \"nan\"} else {print plddt / count}}", pdbfile]
     process = Popen(cmd, stdout = PIPE, stderr = PIPE)
     out, err = process.communicate()
     return float(out.decode())
@@ -55,12 +58,16 @@ def getsequenceidentity(gen, ref, blosum62, ispdb = True, method = "default"):
     aligned_seq1, aligned_seq2 = align[0], align[1]
     if method == "ignore-dash":
         zipped = [(r1, r2) for r1, r2 in zip(aligned_seq1, aligned_seq2) if (r1 != "-" and r2 != "-")]
+        if not zipped:
+            return 0.0
         aligned_seq1 , aligned_seq2 = zip(*zipped)
-        aligned_seq1 = "".split(aligned_seq1)
-        aligned_seq2 = "".split(aligned_seq2)
+        aligned_seq1 = "".join(aligned_seq1)
+        aligned_seq2 = "".join(aligned_seq2)
 
     matches = sum(res1 == res2 for res1, res2 in zip(aligned_seq1, aligned_seq2))
     alignment_length = len(aligned_seq1)
+    if alignment_length == 0:
+        return 0.0
     sequence_identity = matches / alignment_length
     return sequence_identity
 

@@ -15,6 +15,18 @@ import numpy as np
 
 MINALLOWEDLENGTH = 50
 
+
+def _randhigh(length):
+    """
+    Exclusive upper bound for `torch.randint(MINALLOWEDLENGTH, high, ...)`.
+
+    `torch.randint` requires low < high. A sequence shorter than
+    MINALLOWEDLENGTH would otherwise make high <= low and raise, which is
+    reachable whenever the data loader's `minlength` is set below 50.
+    """
+    return max(int(length) + 1, MINALLOWEDLENGTH + 1)
+
+
 class RaygunLightning(L.LightningModule):
     def __init__(self, raygun, esmmodel,
                 lr = 1e-3, 
@@ -106,7 +118,8 @@ class RaygunLightning(L.LightningModule):
                                     return_contacts = False)["representations"][33]
             embeddings      = embeddings[:, 1:-1, :] # remove the start token
         tokens              = tokens[:, 1:]
-        tokens[tokens == 2] = 1
+        # not in-place: `batch` may alias DataLoader worker / pinned memory
+        tokens              = tokens.masked_fill(tokens == 2, 1)
         tokens              = tokens[:, :-1]
         return tokens, embeddings, mask, binfo
             
@@ -120,11 +133,11 @@ class RaygunLightning(L.LightningModule):
         if mask is None:
             assert bshape == 1, "Batch is larger than 1 but no mask provided"
             ## required when replicateloss > 0
-            newlengths = torch.randint(MINALLOWEDLENGTH, seq_+1, [1])
+            newlengths = torch.randint(MINALLOWEDLENGTH, _randhigh(seq_), [1])
         else:
             lengths    = mask.sum(dim = 1)
-            newlengths = torch.concat([torch.randint(MINALLOWEDLENGTH, l+1, [1]) 
-                         for l in lengths]) 
+            newlengths = torch.concat([torch.randint(MINALLOWEDLENGTH, _randhigh(l), [1])
+                         for l in lengths])
         tloss = 0
         if self.crossentropyloss > 0:
             payload    = self.model(e, mask = mask, token = tokens)
@@ -154,11 +167,10 @@ class RaygunLightning(L.LightningModule):
         self.log("Blosum score", blosumv)
         self.log("Blosum ratio", blosumr)
         
-        self.tlosshistory = self.tlosshistory[-self.averagingwindow:]
-        
         self.runid       += 1
         if self.runid < self.coolingtime:
             self.tlosshistory.append(tloss.item())
+            self.tlosshistory = self.tlosshistory[-self.averagingwindow:]
             return tloss
         
         running_avg = np.mean(self.tlosshistory)
@@ -166,16 +178,23 @@ class RaygunLightning(L.LightningModule):
         
         if tloss.item() >= running_avg + self.std_threshold * running_std:
             self.log_error(binfo, tloss.item())
-            tloss_ = float(tloss.item()) * 0.01
-            return tloss / tloss_ * running_avg ## this would ignore the batch
+            ## Ignore this batch: contribute no gradient.
+            ## The previous `tloss / (0.01 * tloss.item()) * running_avg`
+            ## rescaled the loss by running_avg / (0.01 * tloss) rather than
+            ## zeroing it, so the outlier batch was still backpropagated (and
+            ## amplified whenever 100 * running_avg > tloss). It also divided
+            ## by zero when tloss was exactly 0.
+            ## Multiplying by 0 keeps the graph intact, which DDP needs.
+            return tloss * 0.0
         else:
             self.tlosshistory.append(tloss.item())
+            self.tlosshistory = self.tlosshistory[-self.averagingwindow:]
             return tloss
 
     def on_train_epoch_end(self):
         logf = f"Completed Training Epoch {self.epoch+1}: "
-        for k, v in self.trainlosses.items():
-            logf += f"{k} : {np.mean(v):.4f}"
+        logf += " | ".join(f"{k} : {np.mean(v):.4f}"
+                           for k, v in self.trainlosses.items())
         logging.info(logf)
         self.trainlosses = defaultdict(list)
         self.epoch      += 1
@@ -194,10 +213,13 @@ class RaygunLightning(L.LightningModule):
         self.vallosses["Blosum ratio"].append(blosum_curr_ratio)
 
     def on_validation_epoch_end(self):
-        logf = f"Completed Validation Epoch {self.epoch}"
-        for k, v in self.vallosses.items():
-            logf += f"{k} : {np.mean(v): .4f}"
-        self.validlosses = defaultdict(list)
+        logf = f"Completed Validation Epoch {self.epoch}: "
+        logf += " | ".join(f"{k} : {np.mean(v):.4f}"
+                           for k, v in self.vallosses.items())
+        logging.info(logf)
+        # was `self.validlosses`, a never-read attribute, so `vallosses` grew
+        # across every epoch: wrong per-epoch means and an unbounded list.
+        self.vallosses = defaultdict(list)
         return
 
     ### Blosum scores prediction 
@@ -268,13 +290,25 @@ class RaygunLightning(L.LightningModule):
         blosum_max  = 0
         blosum_curr = 0
         for p, q in zip(true, predicted):
+            p = p.upper()
             try:
-                blosum_c_score = self.blosummat.loc[p.upper(), 
-                                                    q.upper()] 
-                # if no p and q, this triggers exception
-                blosum_max += self.blosummat.loc[p.upper(), 
-                                                 p.upper()]
-                blosum_curr += blosum_c_score
-            except Exception as e:
+                # the denominator depends only on the *true* residue, so an
+                # unscorable prediction must still count towards it. Folding
+                # both into one try meant a predicted token outside BLOSUM62
+                # ('X', '-', '<mask>', all reachable from argmax) dropped the
+                # position from numerator and denominator alike, inflating
+                # the ratio that ModelCheckpoint selects on.
+                pmax = self.blosummat.loc[p, p]
+            except Exception:
+                # the true residue is unscorable: skip the position entirely
                 continue
+            blosum_max += pmax
+            try:
+                blosum_curr += self.blosummat.loc[p, q.upper()]
+            except Exception:
+                # unscorable prediction: contributes 0, denominator still counts
+                continue
+        if blosum_max == 0:
+            # every position was unscorable; the ratio was a ZeroDivisionError
+            return 0, 0.0
         return blosum_curr, blosum_curr / blosum_max

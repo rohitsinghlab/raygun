@@ -82,12 +82,13 @@ class RaygunData(Dataset):
     def collatefn(self, batches):
         embeddings            = []
         tokens, mask, batches = self.collatefn_wo_esm(batches)
+        ids, seqs             = zip(*batches)
+        lengths               = [len(seq) for seq in seqs]
         tokens                = tokens.to(self.device)
         if self.precomputed:
             for idx in ids:
                 efile  = f"{self.embeddingfolder}/{idx}.h5"
                 with h5py.File(efile, "r") as hf:
-                    emb  = hf.get(idx)[:]
                     embeddings.append(torch.from_numpy(hf.get(idx)[:]).to(self.device))
             embeddings = pad_sequence(embeddings)
             embeddings = rearrange(embeddings, "n b c -> b n c")
@@ -100,10 +101,11 @@ class RaygunData(Dataset):
             for i, idx, in enumerate(ids):
                 efile = f"{self.embeddingfolder}/{idx}.h5"
                 with h5py.File(efile, "w") as hf:
-                    hf.create_dataset(idx, data = embeddings[0, :lengths[i], :].cpu().numpy())
+                    hf.create_dataset(idx, data = embeddings[i, :lengths[i], :].cpu().numpy())
         # remove start and end tokens
         tokens = tokens[:, 1:]
-        tokens[tokens == 2] = 1 # 2 denotes eos
+        # not in-place: `tokens` can alias worker/pinned memory reused by the DataLoader
+        tokens = tokens.masked_fill(tokens == 2, 1) # 2 denotes eos
 
         return tokens[:, :-1].cpu(), embeddings.cpu(), mask, batches
 

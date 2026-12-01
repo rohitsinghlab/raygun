@@ -109,14 +109,12 @@ def get_model(config, esmmodel, esmalph):
         bsize  = config["finetune_bsize"]
         outdir = config["sample_out_folder"]
         
-        assert config["device"] >= 0, "Finetune set to true, but no GPU provided"
-        
-        logger.info(f"Finetune set to true. Starting finetuning for {ep} epochs, with lr={lr} on train:{tfasta} and valid:{vfasta}.")
-        checkpoint = training(raymodel, esmmodel, esmalph, 
-                             tfasta, vfasta, outdir, lr=lr, 
-                             epoch=ep, batchsize=bsize)
-        raymodel.load_state_dict(checkpoint)
-        del checkpoint    
+        assert config["device"] != "cpu", "Finetune set to true, but no GPU provided"
+
+        logger.info(f"Finetune set to true. Starting finetuning for {ep} epochs, with lr={lr} on train:{tfasta} and valid:{vfasta}. Saving model to {outdir}")
+        raymodel = training(raymodel, esmalph,
+                            tfasta, vfasta, outdir, lr=lr,
+                            epoch=ep, batchsize=bsize)
     return raymodel.model
 
 def main():
@@ -132,7 +130,7 @@ def main():
     # load the model 
     raymodel              = get_model(config, esmmodel, esmalphabet)
     raymodel              = raymodel.to(config["device"])
-    Path(config["sample_out_folder"]).mkdir(exist_ok=True)
+    Path(config["sample_out_folder"]).mkdir(parents=True, exist_ok=True)
     
     logger.info("Start Raygun sampling:")
     preddata = RaygunData(fastafile = config["templatefasta"],
@@ -170,7 +168,8 @@ def main():
                 changedseq = get_cycles(emb, length, raymodel,  
                                         nratio,
                                         numcycles = config["numcycles"],
-                                        esmmodel = esmmodel, esmbc = bc)
+                                        esmmodel = esmmodel, esmbc = bc,
+                                        device = config["device"])
                 genname = f"{name}_i_{h}_l_{length}_n_{nratio}"
                 nameassignment[genname] = name
                 record = SeqRecord(Seq(changedseq),
@@ -189,7 +188,8 @@ def main():
         name = record.id
         seq  = str(record.seq)
         len_ = len(seq)
-        pll  = get_PLL(seq, esmmodel, esmalphabet, bc)
+        pll  = get_PLL(seq, esmmodel, esmalphabet, bc,
+                       device=config["device"])
         
         # adjusted pll
         pll  = pll / abs(-0.406 * len_ + 1.363)        
@@ -208,6 +208,7 @@ def main():
         filteredplls += [x[0] for x in sorted(val, 
                                 key = lambda x : x[1], 
                                 reverse = True)[:pllaccept]] # find within buckets, samples with highest plls 
+    filteredplls    = set(filteredplls)
     filteredrecords = [record for record in records if record.id
                       in filteredplls]
     

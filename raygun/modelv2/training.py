@@ -52,7 +52,7 @@ def training(ltmodel, esmalphabet,
     trainer = L.Trainer(accumulate_grad_batches = 2,
                         callbacks = [chk_callback],
                         accelerator             = "gpu", 
-                        devices                 = 1, 
+                        devices                 = devices, 
                         max_epochs              = epoch, 
                         gradient_clip_val       = clip,
                         gradient_clip_algorithm = "value")
@@ -61,8 +61,16 @@ def training(ltmodel, esmalphabet,
                 trainloader, 
                 validloader)
     
-    chkptloc = [ckpt for ckpt in Path(outfld).iterdir() 
-               if ckpt.suffix == ".ckpt"][0]
+    # Use the callback's own best path. Scanning the directory and taking
+    # [0] picked an arbitrary file in iteration order, so a stale .ckpt
+    # already sitting in `outfld` (likely -- callers pass their sample
+    # output folder) could be loaded and then deleted below.
+    chkptloc = chk_callback.best_model_path
+    if not chkptloc:
+        raise RuntimeError(
+            f"No checkpoint was written to {outfld}. Training may have ended "
+            "before a validation run produced `val_blosum_ratio`.")
+    chkptloc = Path(chkptloc)
     
     # load from the checkpoint
     with warnings.catch_warnings(record=True) as w:

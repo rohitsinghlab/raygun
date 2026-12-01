@@ -36,6 +36,13 @@ class Repetition(nn.Module):
         for i in range(batch):
             finallength = finallengths[i]
             reps        = finallength // encoderlength
+            if reps == 0:
+                # `repeat(..., rep=0)` yields an empty tensor, so the
+                # generated sequence silently came out the wrong length.
+                raise ValueError(
+                    f"Target length {int(finallength)} is shorter than the "
+                    f"fixed-length encoding ({encoderlength}); targets must "
+                    f"be at least that long.")
             gap         = finallength % encoderlength
             gapleft     = gapright = gap // 2
 

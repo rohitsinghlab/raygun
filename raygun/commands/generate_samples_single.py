@@ -171,7 +171,7 @@ def get_model(config, esmmodel, esmalph):
         bsize  = config["finetune_bsize"]
         outdir = config["sample_out_folder"]
         
-        assert config["device"] >= 0, "Finetune set to true, but no GPU provided"
+        assert config["device"] != "cpu", "Finetune set to true, but no GPU provided"
         
         logger.info(f"Finetune set to true. Starting finetuning for {ep} epochs, with lr={lr} on train:{tfasta} and valid:{vfasta}. Saving model to {outdir}")
         raymodel = training(raymodel, esmalph, 
@@ -192,7 +192,7 @@ def main():
     # load the model 
     raymodel              = get_model(config, esmmodel, esmalphabet)
     raymodel              = raymodel.to(config["device"])
-    Path(config["sample_out_folder"]).mkdir(exist_ok=True)
+    Path(config["sample_out_folder"]).mkdir(parents=True, exist_ok=True)
     
     logger.info("Start Raygun sampling: Chooses the first record in the fasta file.")
     preddata = RaygunData(fastafile = config["templatefasta"],
@@ -229,7 +229,8 @@ def main():
                 changedseq = get_cycles(emb, length, raymodel,  
                                         nratio,
                                         numcycles = config["numcycles"],
-                                        esmmodel = esmmodel, esmbc = bc)
+                                        esmmodel = esmmodel, esmbc = bc,
+                                        device = config["device"])
                 genname = f"{name}_i_{h}_l_{length}_n_{nratio}"
                 nameassignment[genname] = name
                 record = SeqRecord(Seq(changedseq),
@@ -271,6 +272,7 @@ def main():
         filteredplls += [x[0] for x in sorted(val, 
                                 key = lambda x : x[1], 
                                 reverse = True)[:pllaccept]] # find within buckets, samples with highest plls 
+    filteredplls    = set(filteredplls)
     filteredrecords = [record for record in records if record.id
                       in filteredplls]
     
