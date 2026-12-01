@@ -106,7 +106,8 @@ class RaygunLightning(L.LightningModule):
                                     return_contacts = False)["representations"][33]
             embeddings      = embeddings[:, 1:-1, :] # remove the start token
         tokens              = tokens[:, 1:]
-        tokens[tokens == 2] = 1
+        # not in-place: `batch` may alias DataLoader worker / pinned memory
+        tokens              = tokens.masked_fill(tokens == 2, 1)
         tokens              = tokens[:, :-1]
         return tokens, embeddings, mask, binfo
             
