@@ -23,7 +23,7 @@ class Reduction(nn.Module):
         """
         batch, _, dim = x.shape
 
-        if mask == None:
+        if mask is None:
             ## batch, seqlen
             mask = torch.ones_like(x[:, :, 0], dtype = int)
         
@@ -32,6 +32,14 @@ class Reduction(nn.Module):
         xstds    = []
         for i in range(batch):
             min_window_size  = seqs[i] // self.reduce_size
+            if min_window_size == 0:
+                # einops would otherwise raise a confusing divide-by-zero on
+                # `dx = 0`. Reachable whenever a sequence is shorter than
+                # `reduce_size`, e.g. --minlength below --reduction.
+                raise ValueError(
+                    f"Sequence length {int(seqs[i])} is shorter than the "
+                    f"reduction size {self.reduce_size}; every input must be "
+                    f"at least `reduction` residues long.")
             gap              = seqs[i] - min_window_size * self.reduce_size
             gapleft          = gap // 2
             gapright         = gap // 2

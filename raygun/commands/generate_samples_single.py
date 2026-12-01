@@ -272,6 +272,7 @@ def main():
         filteredplls += [x[0] for x in sorted(val, 
                                 key = lambda x : x[1], 
                                 reverse = True)[:pllaccept]] # find within buckets, samples with highest plls 
+    filteredplls    = set(filteredplls)
     filteredrecords = [record for record in records if record.id
                       in filteredplls]
     

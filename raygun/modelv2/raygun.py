@@ -182,16 +182,22 @@ class Raygun(nn.Module):
                 else:
                     assert isinstance(temperature, float) and temperature > 0, "temperature should be float and > 0"
                     ps      = torch.softmax(logit / temperature, dim=-1)
-                    ptokens = torch.multinomial(ps, num_samples=1).squeeze().cpu().numpy().tolist()
+                    # squeeze(-1), not squeeze(): a length-1 sequence would
+                    # otherwise collapse to a 0-d tensor and .tolist() would
+                    # return an int, breaking the join below.
+                    ptokens = torch.multinomial(ps, num_samples=1).squeeze(-1).cpu().numpy().tolist()
                 pseqs   = "".join([alphdict[t] for t in ptokens])
                 output_seqs.append(pseqs)
         return output_seqs
 
-    def get_sequences_from_fixed(self, fixedembs, lengths):
+    def get_sequences_from_fixed(self, fixedembs, lengths,
+                                 temperature=None, include_valid_only=True):
         with torch.no_grad():
             out    = self.decoder(fixedembs, lengths)
             logits = self.esmdecoder(out)
-        return self.get_sequence_from_logits(logits, lengths)
+        return self.get_sequence_from_logits(logits, lengths,
+                                             temperature=temperature,
+                                             include_valid_only=include_valid_only)
     
     def forward(self, x, mask = None, 
                 target_lengths = None, 
