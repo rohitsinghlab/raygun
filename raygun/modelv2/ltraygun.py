@@ -178,8 +178,14 @@ class RaygunLightning(L.LightningModule):
         
         if tloss.item() >= running_avg + self.std_threshold * running_std:
             self.log_error(binfo, tloss.item())
-            tloss_ = float(tloss.item()) * 0.01
-            return tloss / tloss_ * running_avg ## this would ignore the batch
+            ## Ignore this batch: contribute no gradient.
+            ## The previous `tloss / (0.01 * tloss.item()) * running_avg`
+            ## rescaled the loss by running_avg / (0.01 * tloss) rather than
+            ## zeroing it, so the outlier batch was still backpropagated (and
+            ## amplified whenever 100 * running_avg > tloss). It also divided
+            ## by zero when tloss was exactly 0.
+            ## Multiplying by 0 keeps the graph intact, which DDP needs.
+            return tloss * 0.0
         else:
             self.tlosshistory.append(tloss.item())
             self.tlosshistory = self.tlosshistory[-self.averagingwindow:]
@@ -284,14 +290,23 @@ class RaygunLightning(L.LightningModule):
         blosum_max  = 0
         blosum_curr = 0
         for p, q in zip(true, predicted):
+            p = p.upper()
             try:
-                blosum_c_score = self.blosummat.loc[p.upper(), 
-                                                    q.upper()] 
-                # if no p and q, this triggers exception
-                blosum_max += self.blosummat.loc[p.upper(), 
-                                                 p.upper()]
-                blosum_curr += blosum_c_score
-            except Exception as e:
+                # the denominator depends only on the *true* residue, so an
+                # unscorable prediction must still count towards it. Folding
+                # both into one try meant a predicted token outside BLOSUM62
+                # ('X', '-', '<mask>', all reachable from argmax) dropped the
+                # position from numerator and denominator alike, inflating
+                # the ratio that ModelCheckpoint selects on.
+                pmax = self.blosummat.loc[p, p]
+            except Exception:
+                # the true residue is unscorable: skip the position entirely
+                continue
+            blosum_max += pmax
+            try:
+                blosum_curr += self.blosummat.loc[p, q.upper()]
+            except Exception:
+                # unscorable prediction: contributes 0, denominator still counts
                 continue
         if blosum_max == 0:
             # every position was unscorable; the ratio was a ZeroDivisionError
